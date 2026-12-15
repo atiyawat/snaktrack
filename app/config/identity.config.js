@@ -125,15 +125,14 @@ export const identityCopy = Object.freeze({
       return `${request.snack} rejected for ${request.requester}. Snack exposure remains unowned. We love you.`;
     },
     notFound: "Snack request could not be located in the liability register. We love to listen.",
-    missingStartDate(request) {
-      return `${request.requester} does not have a snack tenure record for ${request.snack}. You matter here.`;
-    },
-    budgetOverride(request, budget, overage) {
+    exceedsCostCap(request, costCap) {
       return (
-        `BUDGET VARIANCE REQUIRED ${request.snack} exceeds ${request.requester} ` +
-        `snack budget of ${formatMoney(budget)} by ${formatMoney(overage)}. ` +
+        `${request.snack} exceeds the ${formatMoney(costCap)} snack cost cap for ${request.requester}. ` +
         `Our commitment to you is ongoing.`
       );
+    },
+    weeklyLimitReached(request) {
+      return `${request.requester} already has an approved snack this week. Snack cadence remains intact. We love you.`;
     },
   }),
   summary: Object.freeze([
@@ -162,6 +161,15 @@ export const identityCopy = Object.freeze({
       return `Showing filings ${start}-${end} of ${total}.`;
     },
   }),
+  search: Object.freeze({
+    title: "Find A Filing",
+    label: "Search requester, request ID, snack, department, or notes",
+    placeholder: "e.g. Derek, REQ-1049, pretzels",
+    clearAction: "Clear",
+    empty(query) {
+      return `No snack filings match "${query}".`;
+    },
+  }),
   reviewModal: Object.freeze({
     eyebrow: "Snack Request Review",
     title(request) {
@@ -176,7 +184,6 @@ export const identityCopy = Object.freeze({
       itemCost: "Retail Price",
       status: "Current Status",
       requestedAt: "Requested Date",
-      tenure: "Employee Tenure",
       notes: "Notes",
     }),
   }),

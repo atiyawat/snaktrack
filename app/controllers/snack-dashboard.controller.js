@@ -1,9 +1,6 @@
 import dashboardTemplate from "../templates/snack-dashboard.html?raw";
 import { identityCopy as defaultIdentity } from "../config/identity.config.js";
-import {
-  approveSnackRequest,
-  getEmployeeTenureAtRequest,
-} from "../services/approval-rules.service.js";
+import { approveSnackRequest } from "../services/approval-rules.service.js";
 import {
   formatRequestAge,
   LOCAL_DEMO_REQUEST_DATE,
@@ -12,6 +9,7 @@ import {
 const PAGE_SIZE = 50;
 const REQUESTER_PRICE_CAP = 30;
 const URL_STATUS_FILTERS = new Set(["pending", "approved", "rejected"]);
+const SEARCHABLE_FIELDS = ["id", "requester", "snack", "department", "notes"];
 const ACTING_USERS = Object.freeze({
   administrator: "ADMINISTRATOR",
   sampleEmployee: "SAMPLE EMPLOYEE",
@@ -32,6 +30,9 @@ export function createSnackDashboard({ root, snackRequestsService, identity = de
   let activeReviewRequestId = null;
   let shouldFocusReviewModal = false;
   let today = todayDefault();
+  let searchQuery = "";
+  let pendingSearchFocus = null;
+  let sortState = null;
 
   function todayDefault() {
     const now = new Date();
@@ -43,7 +44,7 @@ export function createSnackDashboard({ root, snackRequestsService, identity = de
   }
 
   function getRequestPage() {
-    const requests = getFilteredRequests(snackRequestsService.getRequests());
+    const requests = applySort(getFilteredRequests(snackRequestsService.getRequests()));
     const totalRequests = requests.length;
     const pageCount = Math.max(1, Math.ceil(totalRequests / PAGE_SIZE));
 
@@ -71,14 +72,42 @@ export function createSnackDashboard({ root, snackRequestsService, identity = de
     const statusFilter = getStatusFilterFromUrl();
 
     if (statusFilter === null) {
-      return asOfRequests;
+      return filterBySearch(asOfRequests);
     }
 
     if (!URL_STATUS_FILTERS.has(statusFilter)) {
       return [];
     }
 
-    return asOfRequests.filter((request) => request.status === statusFilter);
+    return filterBySearch(asOfRequests.filter((request) => request.status === statusFilter));
+  }
+
+  function filterBySearch(requests) {
+    const query = searchQuery.trim().toLowerCase();
+
+    if (!query) {
+      return requests;
+    }
+
+    return requests.filter((request) => matchesSearch(request, query));
+  }
+
+  function matchesSearch(request, query) {
+    return SEARCHABLE_FIELDS.some((field) => {
+      const value = request[field];
+
+      return typeof value === "string" && value.toLowerCase().includes(query);
+    });
+  }
+
+  function applySort(requests) {
+    if (!sortState) {
+      return requests;
+    }
+
+    const direction = sortState.direction === "desc" ? -1 : 1;
+
+    return [...requests].sort((a, b) => (Number(a[sortState.field]) - Number(b[sortState.field])) * direction);
   }
 
   function getStatusFilterFromUrl() {
@@ -102,6 +131,7 @@ export function createSnackDashboard({ root, snackRequestsService, identity = de
 
     root.innerHTML = dashboardTemplate;
     renderStaticCopy();
+    renderSortIndicator();
     renderNotice(root.querySelector("[data-notice]"));
     renderActingUserSwitch(root.querySelector("[data-acting-user]"));
     renderRequesterForm(root.querySelector("[data-requester-form]"));
@@ -111,10 +141,13 @@ export function createSnackDashboard({ root, snackRequestsService, identity = de
     bindActingUserButtons();
     bindActingUserDateOverride();
     bindRequestForm();
+    bindFilterBox();
+    bindSortToggle();
     bindPaginationButtons();
     bindReviewButtons();
     bindReviewModalButtons();
     focusReviewModalIfRequested();
+    focusSearchInputIfRequested();
   }
 
   function getSummaryStatusCounts() {
@@ -143,6 +176,24 @@ export function createSnackDashboard({ root, snackRequestsService, identity = de
         ...identity.dashboard.complianceItems.map(renderComplianceItem),
       );
     }
+  }
+
+  function renderSortIndicator() {
+    const sortToggle = root.querySelector("[data-sort-toggle]");
+
+    if (!sortToggle) {
+      return;
+    }
+
+    const field = sortToggle.dataset.tableHeader;
+    const isActive = sortState && sortState.field === field;
+    const arrow = isActive ? (sortState.direction === "asc" ? " ▲" : " ▼") : "";
+
+    sortToggle.textContent = `${identity.tableHeaders[field]}${arrow}`;
+    sortToggle.setAttribute(
+      "aria-sort",
+      isActive ? (sortState.direction === "asc" ? "ascending" : "descending") : "none",
+    );
   }
 
   function renderComplianceItem(item) {
@@ -185,8 +236,34 @@ export function createSnackDashboard({ root, snackRequestsService, identity = de
 
     workflowNode.hidden = false;
     renderSummary(workflowNode.querySelector("[data-summary]"), statusCounts);
+    renderFilterBox(workflowNode.querySelector("[data-request-controls]"));
     renderPagination(workflowNode.querySelector("[data-pagination]"), requestPage);
     renderRequestRows(workflowNode.querySelector("[data-request-list]"), requestPage.visibleRequests);
+  }
+
+  function renderFilterBox(controlsNode) {
+    if (!controlsNode) {
+      return;
+    }
+
+    controlsNode.innerHTML = `
+      <h2 class="filter-box-title">${identity.search.title}</h2>
+      <div class="search-holder">
+        <label>
+          <span>${identity.search.label}</span>
+          <input
+            type="search"
+            data-search-input
+            value="${escapeHtml(searchQuery)}"
+            placeholder="${escapeHtml(identity.search.placeholder)}"
+            autocomplete="off"
+          />
+        </label>
+        <button class="pagination-button" type="button" data-search-clear ${searchQuery ? "" : "disabled"}>
+          ${identity.search.clearAction}
+        </button>
+      </div>
+    `;
   }
 
   function renderActingUserSwitch(actingUserNode) {
@@ -365,10 +442,15 @@ export function createSnackDashboard({ root, snackRequestsService, identity = de
     }
 
     if (requestPage.totalRequests === 0) {
+      const trimmedQuery = searchQuery.trim();
+      const emptyMessage = trimmedQuery
+        ? identity.search.empty(trimmedQuery)
+        : identity.pagination.empty;
+
       paginationNode.innerHTML = `
         <div class="pagination-copy">
           <strong>${identity.pagination.title}</strong>
-          <span>${identity.pagination.empty}</span>
+          <span>${escapeHtml(emptyMessage)}</span>
         </div>
       `;
       return;
@@ -406,13 +488,13 @@ export function createSnackDashboard({ root, snackRequestsService, identity = de
     return `
       <tr>
         <th scope="row">
-          <span class="request-id">${escapeHtml(request.id)}</span>
+          <span class="request-id">${highlightMatch(request.id)}</span>
           <span class="request-note"><strong>${identity.rowCopy.noteLabel}:</strong> ${
-            escapeHtml(request.notes || identity.rowCopy.noNotes)
+            highlightMatch(request.notes || identity.rowCopy.noNotes)
           }</span>
         </th>
-        <td>${escapeHtml(request.requester)}</td>
-        <td>${escapeHtml(request.snack)}</td>
+        <td>${highlightMatch(request.requester)}</td>
+        <td>${highlightMatch(request.snack)}</td>
         <td>${formatCurrency(request.itemCost)}</td>
         <td><span class="status-badge status-${status}">${formatStatus(request.status)}</span></td>
         <td>
@@ -422,6 +504,27 @@ export function createSnackDashboard({ root, snackRequestsService, identity = de
         <td>${actionMarkup}</td>
       </tr>
     `;
+  }
+
+  function highlightMatch(value) {
+    const text = String(value ?? "");
+    const query = searchQuery.trim();
+
+    if (!query) {
+      return escapeHtml(text);
+    }
+
+    const matchIndex = text.toLowerCase().indexOf(query.toLowerCase());
+
+    if (matchIndex === -1) {
+      return escapeHtml(text);
+    }
+
+    const before = text.slice(0, matchIndex);
+    const match = text.slice(matchIndex, matchIndex + query.length);
+    const after = text.slice(matchIndex + query.length);
+
+    return `${escapeHtml(before)}<span class="search-match">${escapeHtml(match)}</span>${escapeHtml(after)}`;
   }
 
   function renderActionMarkup(request) {
@@ -458,8 +561,6 @@ export function createSnackDashboard({ root, snackRequestsService, identity = de
       return;
     }
 
-    const tenure = getEmployeeTenureAtRequest(request);
-
     modalNode.hidden = false;
     modalNode.innerHTML = `
       <div class="review-modal-backdrop" data-review-close></div>
@@ -483,7 +584,6 @@ export function createSnackDashboard({ root, snackRequestsService, identity = de
               ${renderReviewDetail(identity.reviewModal.fields.itemCost, formatCurrency(request.itemCost))}
               ${renderReviewDetail(identity.reviewModal.fields.status, formatStatus(request.status))}
               ${renderReviewDetail(identity.reviewModal.fields.requestedAt, request.requestedAt)}
-              ${renderReviewDetail(identity.reviewModal.fields.tenure, tenure.label)}
               ${renderReviewDetail(
                 identity.reviewModal.fields.notes,
                 request.notes || identity.rowCopy.noNotes,
@@ -543,6 +643,76 @@ export function createSnackDashboard({ root, snackRequestsService, identity = de
       shouldFocusReviewModal = false;
       currentPage = 1;
       renderDashboard();
+    });
+  }
+
+  function bindFilterBox() {
+    const searchInput = root.querySelector("[data-search-input]");
+    const clearButton = root.querySelector("[data-search-clear]");
+
+    if (searchInput) {
+      searchInput.addEventListener("input", (event) => {
+        searchQuery = event.target.value;
+        pendingSearchFocus = {
+          selectionStart: event.target.selectionStart,
+          selectionEnd: event.target.selectionEnd,
+        };
+        currentPage = 1;
+        renderDashboard();
+      });
+    }
+
+    if (clearButton) {
+      clearButton.addEventListener("click", () => {
+        searchQuery = "";
+        pendingSearchFocus = { selectionStart: 0, selectionEnd: 0 };
+        currentPage = 1;
+        renderDashboard();
+      });
+    }
+  }
+
+  function focusSearchInputIfRequested() {
+    if (!pendingSearchFocus) {
+      return;
+    }
+
+    const { selectionStart, selectionEnd } = pendingSearchFocus;
+
+    pendingSearchFocus = null;
+
+    const searchInput = root.querySelector("[data-search-input]");
+
+    if (searchInput) {
+      searchInput.focus({ preventScroll: true });
+      searchInput.setSelectionRange(selectionStart, selectionEnd);
+    }
+  }
+
+  function bindSortToggle() {
+    const sortToggle = root.querySelector("[data-sort-toggle]");
+
+    if (!sortToggle) {
+      return;
+    }
+
+    const toggleSort = () => {
+      const field = sortToggle.dataset.tableHeader;
+      const isActive = sortState && sortState.field === field;
+
+      sortState = {
+        field,
+        direction: isActive && sortState.direction === "asc" ? "desc" : "asc",
+      };
+      renderDashboard();
+    };
+
+    sortToggle.addEventListener("click", toggleSort);
+    sortToggle.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        toggleSort();
+      }
     });
   }
 
@@ -654,7 +824,8 @@ export function createSnackDashboard({ root, snackRequestsService, identity = de
     if (approveButton) {
       approveButton.addEventListener("click", () => {
         const request = snackRequestsService.getRequestById(activeReviewRequestId);
-        const result = approveSnackRequest(request);
+        const requesterHistory = snackRequestsService.getRequestsByRequester(request.requester);
+        const result = approveSnackRequest(request, requesterHistory);
 
         if (result.ok) {
           snackRequestsService.updateRequestStatus(request.id, result.status);
