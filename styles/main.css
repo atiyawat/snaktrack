@@ -843,6 +843,22 @@ h1 {
   text-transform: uppercase;
 }
 
+.request-table thead th[data-sort-toggle] {
+  cursor: pointer;
+}
+
+.request-table thead th[data-sort-toggle]:hover,
+.request-table thead th[data-sort-toggle]:focus-visible {
+  background: oklch(0.91 0.035 92);
+  outline: 2px solid var(--company);
+  outline-offset: -2px;
+}
+
+.search-match {
+  background: var(--warning);
+  color: var(--ink);
+}
+
 .request-table tbody tr:nth-child(even),
 .employee-request-table tbody tr:nth-child(even) {
   background: oklch(0.94 0.006 250);
